@@ -33,6 +33,11 @@ add_library(mh4u_backend STATIC
 )
 target_include_directories(mh4u_backend PUBLIC src PRIVATE "${MH4U_RUNTIME_DIR}")
 target_link_libraries(mh4u_backend PUBLIC citra_core citra_common network)
+# Code outside the recompiled .text (MHXX's CRO modules) runs in a dynarmic JIT where Azahar has one
+if (TARGET dynarmic)
+    target_link_libraries(mh4u_backend PRIVATE dynarmic)
+    target_compile_definitions(mh4u_backend PRIVATE MH4U_HAVE_DYNARMIC=1)
+endif()
 
 if(ANDROID)
     # bionic has no ucontext, so Android switches fibers with this AArch64 routine instead.

@@ -9,8 +9,10 @@
 #include "common/assert.h"
 #include "common/logging/log.h"
 #include "core/arm/dyncom/arm_dyncom.h"
+#if MH4U_HAVE_DYNARMIC
 #include "core/arm/dynarmic/arm_dynarmic.h"
 #include "core/arm/exclusive_monitor.h"
+#endif
 #include "core/arm/skyeye_common/armstate.h"
 #include "core/core.h"
 #include "core/core_timing.h"
@@ -318,7 +320,12 @@ void ARM_Recomp::Interpret(u32 target) {
         const char* v = std::getenv("MH4U_NO_JIT");
         return v && *v && *v != '0';
     }();
-    if (in_text || no_jit) {
+#if !MH4U_HAVE_DYNARMIC
+    const bool have_jit = false;
+#else
+    const bool have_jit = true;
+#endif
+    if (in_text || no_jit || !have_jit) {
         InterpretSteps(return_to, return_sp);
     } else {
         RunJit(return_to, return_sp);
@@ -374,16 +381,19 @@ void ARM_Recomp::InterpretSteps(u32 return_to, u32 return_sp) {
 }
 
 void ARM_Recomp::RunJit(u32 return_to, u32 return_sp) {
+#if MH4U_HAVE_DYNARMIC
     if (!jit) {
         static std::unique_ptr<Core::ExclusiveMonitor> monitor =
             Core::MakeExclusiveMonitor(memory, 4);
-        jit = std::make_unique<Core::ARM_Dynarmic>(system, memory, GetID(), timer, *monitor);
+        auto made = std::make_unique<Core::ARM_Dynarmic>(system, memory, GetID(), timer, *monitor);
+        jit = made.get();
+        jit_holder = std::move(made);
         jit->SetNoExecute([this](u32 addr) { return InRecompiledText(addr); });
         if (page_table) {
             jit->SetPageTable(page_table);
         }
     }
-    interp = jit.get();
+    interp = jit;
     ToInterpreter();
     while (true) {
         jit->Run();
@@ -438,9 +448,11 @@ void ARM_Recomp::RunJit(u32 return_to, u32 return_sp) {
         }
     }
     FromInterpreter();
+#endif
 }
 
 bool ARM_Recomp::JitExitedThread() const {
+#if MH4U_HAVE_DYNARMIC
     // The JIT already ran the SVC: look at the instruction before the PC.
     const u32 pc = jit->GetPC();
     if (jit->GetCPSR() & CPSR_T) {
@@ -449,6 +461,9 @@ bool ARM_Recomp::JitExitedThread() const {
     }
     const u32 w = memory.Read32(pc - 4);
     return (w & 0x0FFFFFFF) == 0x0F000000 + SVC_EXIT_THREAD || (w & 0x0FFFFFFF) == 0x0F000000 + SVC_EXIT_PROCESS;
+#else
+    return false;
+#endif
 }
 
 bool ARM_Recomp::ExitsThread() const {
@@ -517,18 +532,22 @@ void ARM_Recomp::Fail(std::string message) {
 
 void ARM_Recomp::PrepareReschedule() {
     reschedule = true;
-    if (interpreting && jit && interp == jit.get()) {
+#if MH4U_HAVE_DYNARMIC
+    if (interpreting && jit && interp == jit) {
         jit->PrepareReschedule(); // stops the JIT after the instruction it is on
     }
+#endif
 }
 
 // ── memory ──────────────────────────────────────────────────────────────────────────
 
 void ARM_Recomp::SetPageTable(const std::shared_ptr<Memory::PageTable>& page_table_) {
     page_table = page_table_;
+#if MH4U_HAVE_DYNARMIC
     if (jit && page_table) {
         jit->SetPageTable(page_table);
     }
+#endif
     ctx->pages = page_table ? page_table->GetPointerArray().data() : nullptr;
 }
 
@@ -570,15 +589,19 @@ void ARM_Recomp::InvalidateCacheRange(u32 start_address, std::size_t length) {
     // The recompiled code is compiled ahead of time; code written at run time (CROs, loaded
     // and unloaded as the game goes) runs in the JIT, whose translations must go.
     LOG_TRACE(Core_ARM11, "code invalidation {:08X}+{:X}", start_address, length);
+#if MH4U_HAVE_DYNARMIC
     if (jit) {
         jit->InvalidateCacheRange(start_address, length);
     }
+#endif
 }
 
 void ARM_Recomp::ClearInstructionCache() {
+#if MH4U_HAVE_DYNARMIC
     if (jit) {
         jit->ClearInstructionCache();
     }
+#endif
 }
 
 void ARM_Recomp::ClearExclusiveState() {

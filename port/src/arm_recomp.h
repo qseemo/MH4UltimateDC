@@ -135,7 +135,8 @@ private:
     // dynarmic JIT that stops wherever the recompiled code takes over again; addresses inside
     // .text that the recompiler missed are stepped in Azahar's DynCom interpreter.
     std::unique_ptr<Core::ARM_Interface> dyncom;
-    std::unique_ptr<Core::ARM_Dynarmic> jit;
+    std::unique_ptr<Core::ARM_Interface> jit_holder; // owns `jit` (where Azahar has dynarmic)
+    Core::ARM_Dynarmic* jit = nullptr;
     Core::ARM_Interface* interp = nullptr; // whichever of the two holds the registers
     bool interpreting = false;
     std::unordered_set<u32> missing_logged;
