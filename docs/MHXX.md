@@ -37,3 +37,19 @@ interpreter one instruction at a time: correct but far too slow for hunts.
 - Add MHXX v1.4.0 to `config/versions.json` from a verified dump (hashes only).
 - Per-game config directory (`config/mhxx/`): entry list, hooks, tunables.
 - JIT bridge in `port/src/arm_recomp.cpp`.
+
+## Findings (2026-12-01)
+
+- **Function discovery is the blocker.** MHXX mixes ARM and Thumb heavily. The ARM prologue scan of
+  `find_missing_functions.py` (`push {..., lr}` = `0xE92D4xxx`) matches inside Thumb code too: a Thumb
+  instruction `0x4xxx` followed by the first half of a Thumb-2 `push.w` (`0xE92D`) reads as an ARM
+  prologue. Seeding the recompiler with those candidates splits real Thumb functions (e.g. the Thumb
+  function at `0x00119814` gets an ARM "function" at `0x00119818`): bad jumps at run time, and a missed
+  thread main loop that kept almost the whole game in DynCom.
+- Without the scan (recompiler discovery only: calls + 39,231 data pointers) the Thumb code is right,
+  but ARM functions reached only through computed `blx rN` (e.g. `0x008FC3EC`, `0x0012DA18`, called from
+  the Thumb function at `0x002E441C`) are missed, and the game corrupts memory soon after boot.
+- Next: a proper discovery pass (Ghidra headless, as for MH4U, on a machine where it can be
+  downloaded), or accept scan candidates only where they don't overlap code already decoded as Thumb.
+- The runner works here with the real game: with `--cpu jit` MHXX reaches "There is no data to load."
+  in English (the translated update) at about real time.
