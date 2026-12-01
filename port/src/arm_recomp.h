@@ -140,6 +140,7 @@ private:
     Core::ARM_Interface* interp = nullptr; // whichever of the two holds the registers
     bool interpreting = false;
     std::unordered_set<u32> missing_logged;
+    std::unordered_set<u32> jit_logged;
 };
 
 } // namespace Port

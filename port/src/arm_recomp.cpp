@@ -11,7 +11,7 @@
 #include "core/arm/dyncom/arm_dyncom.h"
 #if MH4U_HAVE_DYNARMIC
 #include "core/arm/dynarmic/arm_dynarmic.h"
-#include "core/arm/exclusive_monitor.h"
+#include "core/arm/dynarmic/arm_exclusive_monitor.h"
 #endif
 #include "core/arm/skyeye_common/armstate.h"
 #include "core/core.h"
@@ -328,6 +328,9 @@ void ARM_Recomp::Interpret(u32 target) {
     if (in_text || no_jit || !have_jit) {
         InterpretSteps(return_to, return_sp);
     } else {
+        if (jit_logged.insert(target).second) {
+            LOG_INFO(Core_ARM11, "running {:08X} in the JIT (lr {:08X})", target, return_to);
+        }
         RunJit(return_to, return_sp);
     }
     slice_start = ctx->budget = GetTimer().GetDowncount();
@@ -345,9 +348,14 @@ void ARM_Recomp::InterpretSteps(u32 return_to, u32 return_sp) {
     }
     interp = dyncom.get();
     ToInterpreter();
+    u64 steps = 0;
     while (true) {
         const bool exits = ExitsThread();
         interp->Step();
+        if ((++steps & 0xFFFFFF) == 0) {
+            LOG_WARNING(Core_ARM11, "still interpreting: {} M instructions, pc {:08X}", steps >> 20,
+                        interp->GetPC());
+        }
         if (exits) {
             interpreting = false;
             running->finished = true;
@@ -369,6 +377,26 @@ void ARM_Recomp::InterpretSteps(u32 return_to, u32 return_sp) {
         if (HasFailed()) {
             YieldToHost(); // the interpreter hit something it couldn't handle
         }
+        if (Functions().count(pc)) {
+            // A call (or a tail call) into recompiled code: run it natively, then go on
+            // interpreting where it returns to. Without this, a missed function that never
+            // returns (a thread's main loop) would take the whole game into the interpreter.
+            FromInterpreter();
+            const u32 lr = ctx->r[14];
+            ctx->expect_next = 0;
+            slice_start = ctx->budget = GetTimer().GetDowncount();
+            rc_apply_rounding(ctx->fpscr);
+            Call(pc);
+            SyncTicks();
+            ctx->r[15] = lr & ~1u;
+            thumb = (lr & 1) != 0;
+            if (lr == return_to && ctx->r[13] >= return_sp) {
+                return; // it was a tail call out of the interpreted code: done
+            }
+            interp = dyncom.get();
+            ToInterpreter();
+            continue;
+        }
         if (reschedule || GetTimer().GetDowncount() <= 0) {
             // A system call blocked or the time slice is over: park the thread with its
             // state in ctx (where SaveContext looks), then pick it up again.
@@ -383,8 +411,9 @@ void ARM_Recomp::InterpretSteps(u32 return_to, u32 return_sp) {
 void ARM_Recomp::RunJit(u32 return_to, u32 return_sp) {
 #if MH4U_HAVE_DYNARMIC
     if (!jit) {
-        static std::unique_ptr<Core::ExclusiveMonitor> monitor =
-            Core::MakeExclusiveMonitor(memory, 4);
+        // (made directly: MakeExclusiveMonitor gives none when Azahar's own CPU JIT is off,
+        // as it is when the recompiled code runs)
+        static auto monitor = std::make_unique<Core::DynarmicExclusiveMonitor>(memory, 4);
         auto made = std::make_unique<Core::ARM_Dynarmic>(system, memory, GetID(), timer, *monitor);
         jit = made.get();
         jit_holder = std::move(made);
@@ -438,6 +467,7 @@ void ARM_Recomp::RunJit(u32 return_to, u32 return_sp) {
                 // it was a tail call back out of the JIT's code: done
                 return;
             }
+            interp = jit; // (code it called may have used the other engine)
             ToInterpreter();
             continue;
         }
