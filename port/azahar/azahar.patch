@@ -785,6 +785,79 @@ index 14231ef..9a52c97 100644
  // Reference:
  // https://developer.android.com/reference/android/os/ParcelFileDescriptor#parseMode(java.lang.String)
  enum class AndroidOpenMode {
+diff --git a/src/core/arm/dynarmic/arm_dynarmic.cpp b/src/core/arm/dynarmic/arm_dynarmic.cpp
+index 216b409..109de05 100644
+--- a/src/core/arm/dynarmic/arm_dynarmic.cpp
++++ b/src/core/arm/dynarmic/arm_dynarmic.cpp
+@@ -38,6 +38,9 @@ public:
+     ~DynarmicUserCallbacks() = default;
+ 
+     std::optional<std::uint32_t> MemoryReadCode(VAddr vaddr) override {
++        if (parent.no_execute && parent.no_execute(vaddr)) [[unlikely]] {
++            return std::nullopt; // the recompiled code's: ExceptionRaised stops the JIT there
++        }
+         return memory.Read32OrNullopt(vaddr);
+     }
+ 
+@@ -91,6 +94,14 @@ public:
+     }
+ 
+     void ExceptionRaised(VAddr pc, Dynarmic::A32::Exception exception) override {
++        if (exception == Dynarmic::A32::Exception::NoExecuteFault && parent.no_execute &&
++            parent.no_execute(pc)) {
++            parent.no_execute_hit = true;
++            parent.no_execute_pc = pc;
++            parent.jit->Regs()[15] = pc;
++            parent.jit->HaltExecution();
++            return;
++        }
+         switch (exception) {
+         case Dynarmic::A32::Exception::UndefinedInstruction:
+         case Dynarmic::A32::Exception::UnpredictableInstruction:
+diff --git a/src/core/arm/dynarmic/arm_dynarmic.h b/src/core/arm/dynarmic/arm_dynarmic.h
+index bde9956..848292d 100644
+--- a/src/core/arm/dynarmic/arm_dynarmic.h
++++ b/src/core/arm/dynarmic/arm_dynarmic.h
+@@ -4,6 +4,8 @@
+ 
+ #pragma once
+ 
++#include <functional>
++
+ #include <map>
+ #include <memory>
+ #include <dynarmic/interface/A32/a32.h>
+@@ -60,12 +62,30 @@ public:
+         return false;
+     }
+ 
++    // MH4U port: addresses this JIT must not run (the recompiled code's). A fetch from one
++    // stops the JIT there instead of faulting; TakeNoExecuteStop says whether it did and where.
++    void SetNoExecute(std::function<bool(u32)> filter) {
++        no_execute = std::move(filter);
++    }
++    bool TakeNoExecuteStop(u32& pc) {
++        if (!no_execute_hit) {
++            return false;
++        }
++        no_execute_hit = false;
++        pc = no_execute_pc;
++        return true;
++    }
++
+ protected:
+     std::shared_ptr<Memory::PageTable> GetPageTable() const override;
+ 
+ private:
+     void ServeBreak(int signal);
+ 
++    std::function<bool(u32)> no_execute;
++    bool no_execute_hit = false;
++    u32 no_execute_pc = 0;
++
+     friend class DynarmicUserCallbacks;
+     Core::System& system;
+     Memory::MemorySystem& memory;
 diff --git a/src/core/core.cpp b/src/core/core.cpp
 index dc1eb15..42f4890 100644
 --- a/src/core/core.cpp

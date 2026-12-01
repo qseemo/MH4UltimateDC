@@ -22,6 +22,7 @@ struct RCodeInfo;
 
 namespace Core {
 class System;
+class ARM_Dynarmic;
 }
 namespace Memory {
 class MemorySystem;
@@ -40,7 +41,7 @@ public:
 
     void Run() override;
     void Step() override;
-    void ClearInstructionCache() override {}
+    void ClearInstructionCache() override;
     void InvalidateCacheRange(u32 start_address, std::size_t length) override;
     void ClearExclusiveState() override;
     void SetPageTable(const std::shared_ptr<Memory::PageTable>& page_table) override;
@@ -103,7 +104,11 @@ private:
 
     void Execute(s64 budget);
     void Interpret(u32 target);
+    void InterpretSteps(u32 return_to, u32 return_sp);
+    void RunJit(u32 return_to, u32 return_sp);
+    bool InRecompiledText(u32 addr) const;
     bool ExitsThread() const;
+    bool JitExitedThread() const;
     void ToInterpreter();
     void FromInterpreter();
     void GuestMain();
@@ -126,7 +131,12 @@ private:
     bool reschedule = false;
     std::string failure;
     // fallback for code that wasn't recompiled
-    std::unique_ptr<Core::ARM_Interface> interp;
+    // Code that isn't recompiled: CROs and other code outside the recompiled .text run in a
+    // dynarmic JIT that stops wherever the recompiled code takes over again; addresses inside
+    // .text that the recompiler missed are stepped in Azahar's DynCom interpreter.
+    std::unique_ptr<Core::ARM_Interface> dyncom;
+    std::unique_ptr<Core::ARM_Dynarmic> jit;
+    Core::ARM_Interface* interp = nullptr; // whichever of the two holds the registers
     bool interpreting = false;
     std::unordered_set<u32> missing_logged;
 };

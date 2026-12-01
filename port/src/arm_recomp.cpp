@@ -9,6 +9,8 @@
 #include "common/assert.h"
 #include "common/logging/log.h"
 #include "core/arm/dyncom/arm_dyncom.h"
+#include "core/arm/dynarmic/arm_dynarmic.h"
+#include "core/arm/exclusive_monitor.h"
 #include "core/arm/skyeye_common/armstate.h"
 #include "core/core.h"
 #include "core/core_timing.h"
@@ -286,18 +288,22 @@ void ARM_Recomp::Call(u32 target) {
     it->second(ctx.get());
 }
 
-// Code that wasn't recompiled (an entry point the analysis missed, or code created at run
-// time) runs in Azahar's interpreter until it returns to where the recompiled code expects
-// it to (LR, or the caller's return address for a tail call), with the stack pointer back
-// where it was or above. Slow, but the game keeps going; the address is logged so it can be
-// added to the next recompilation (--extra).
+// Code that wasn't recompiled runs outside the recompiled code until it returns to where the
+// recompiled code expects it to (LR, or the caller's return address for a tail call), with the
+// stack pointer back where it was or above:
+// - code outside the recompiled .text (CRO modules loaded at run time, code written at run
+//   time) in a dynarmic JIT that is not allowed to run the recompiled .text: it stops at every
+//   jump into it, which is either the expected return or a call into the recompiled code (run
+//   natively, then the JIT goes on at its return address);
+// - an address inside .text that the recompiler missed in Azahar's DynCom interpreter, one
+//   instruction at a time: slow, but the game keeps going; the address is logged so it can be
+//   added to the next recompilation (--extra).
+// MH4U_NO_JIT=1 in the environment sends everything to the interpreter, as before.
 void ARM_Recomp::Interpret(u32 target) {
-    if (missing_logged.insert(target).second) {
+    const bool in_text = InRecompiledText(target & ~1u);
+    if (in_text && missing_logged.insert(target).second) {
         LOG_WARNING(Core_ARM11, "interpreting {:08X}, which is not recompiled code (lr {:08X})",
                     target, ctx->r[14]);
-    }
-    if (!interp) {
-        interp = std::make_unique<Core::ARM_DynCom>(system, memory, USER32MODE, GetID(), timer);
     }
     // A tail call says where the code should come back to (the caller's own return
     // address, which LR may no longer hold); a callee that also pops its caller's frame
@@ -308,6 +314,29 @@ void ARM_Recomp::Interpret(u32 target) {
     SyncTicks();
     ctx->r[15] = target & ~1u;
     thumb = (target & 1) != 0;
+    static const bool no_jit = [] {
+        const char* v = std::getenv("MH4U_NO_JIT");
+        return v && *v && *v != '0';
+    }();
+    if (in_text || no_jit) {
+        InterpretSteps(return_to, return_sp);
+    } else {
+        RunJit(return_to, return_sp);
+    }
+    slice_start = ctx->budget = GetTimer().GetDowncount();
+    rc_apply_rounding(ctx->fpscr);
+}
+
+bool ARM_Recomp::InRecompiledText(u32 addr) const {
+    return !g_functions.empty() && addr >= g_code.text_base &&
+           addr - g_code.text_base < g_code.text_size;
+}
+
+void ARM_Recomp::InterpretSteps(u32 return_to, u32 return_sp) {
+    if (!dyncom) {
+        dyncom = std::make_unique<Core::ARM_DynCom>(system, memory, USER32MODE, GetID(), timer);
+    }
+    interp = dyncom.get();
     ToInterpreter();
     while (true) {
         const bool exits = ExitsThread();
@@ -342,8 +371,84 @@ void ARM_Recomp::Interpret(u32 target) {
         }
     }
     FromInterpreter();
-    slice_start = ctx->budget = GetTimer().GetDowncount();
-    rc_apply_rounding(ctx->fpscr);
+}
+
+void ARM_Recomp::RunJit(u32 return_to, u32 return_sp) {
+    if (!jit) {
+        static std::unique_ptr<Core::ExclusiveMonitor> monitor =
+            Core::MakeExclusiveMonitor(memory, 4);
+        jit = std::make_unique<Core::ARM_Dynarmic>(system, memory, GetID(), timer, *monitor);
+        jit->SetNoExecute([this](u32 addr) { return InRecompiledText(addr); });
+        if (page_table) {
+            jit->SetPageTable(page_table);
+        }
+    }
+    interp = jit.get();
+    ToInterpreter();
+    while (true) {
+        jit->Run();
+        if (JitExitedThread()) {
+            interpreting = false;
+            running->finished = true;
+            YieldToHost();
+            UNREACHABLE_MSG("exited guest thread resumed");
+        }
+        if (loaded != running_context) {
+            // the kernel switched threads inside a system call (see InterpretSteps)
+            interpreting = false;
+            YieldToHost();
+            ToInterpreter();
+            continue;
+        }
+        if (HasFailed()) {
+            YieldToHost();
+        }
+        u32 stop = 0;
+        if (jit->TakeNoExecuteStop(stop)) {
+            const u32 pc = stop | ((jit->GetCPSR() & CPSR_T) ? 1u : 0u);
+            if (pc == return_to && jit->GetReg(13) >= return_sp) {
+                break;
+            }
+            // A call (or a jump) from the JIT's code into the recompiled code: run it natively
+            // with this thread's registers, then go on in the JIT where it returns to.
+            FromInterpreter();
+            const u32 lr = ctx->r[14];
+            ctx->r[15] = stop;
+            thumb = (pc & 1) != 0;
+            ctx->expect_next = 0;
+            slice_start = ctx->budget = GetTimer().GetDowncount();
+            rc_apply_rounding(ctx->fpscr);
+            Call(pc);
+            SyncTicks();
+            rc_apply_rounding(0);
+            ctx->r[15] = lr & ~1u;
+            thumb = (lr & 1) != 0;
+            const u32 back = lr;
+            if (back == return_to && ctx->r[13] >= return_sp) {
+                // it was a tail call back out of the JIT's code: done
+                return;
+            }
+            ToInterpreter();
+            continue;
+        }
+        if (reschedule || GetTimer().GetDowncount() <= 0) {
+            FromInterpreter();
+            YieldToHost();
+            ToInterpreter();
+        }
+    }
+    FromInterpreter();
+}
+
+bool ARM_Recomp::JitExitedThread() const {
+    // The JIT already ran the SVC: look at the instruction before the PC.
+    const u32 pc = jit->GetPC();
+    if (jit->GetCPSR() & CPSR_T) {
+        const u16 hw = memory.Read16(pc - 2);
+        return hw == 0xDF00 + SVC_EXIT_THREAD || hw == 0xDF00 + SVC_EXIT_PROCESS;
+    }
+    const u32 w = memory.Read32(pc - 4);
+    return (w & 0x0FFFFFFF) == 0x0F000000 + SVC_EXIT_THREAD || (w & 0x0FFFFFFF) == 0x0F000000 + SVC_EXIT_PROCESS;
 }
 
 bool ARM_Recomp::ExitsThread() const {
@@ -412,12 +517,18 @@ void ARM_Recomp::Fail(std::string message) {
 
 void ARM_Recomp::PrepareReschedule() {
     reschedule = true;
+    if (interpreting && jit && interp == jit.get()) {
+        jit->PrepareReschedule(); // stops the JIT after the instruction it is on
+    }
 }
 
 // ── memory ──────────────────────────────────────────────────────────────────────────
 
 void ARM_Recomp::SetPageTable(const std::shared_ptr<Memory::PageTable>& page_table_) {
     page_table = page_table_;
+    if (jit && page_table) {
+        jit->SetPageTable(page_table);
+    }
     ctx->pages = page_table ? page_table->GetPointerArray().data() : nullptr;
 }
 
@@ -456,9 +567,18 @@ void ARM_Recomp::SlowWrite(u32 addr, u32 value, u32 size) {
 }
 
 void ARM_Recomp::InvalidateCacheRange(u32 start_address, std::size_t length) {
-    // Code is compiled ahead of time; nothing to invalidate. Code written at run time
-    // (CROs, self-modifying code) would show up as jumps to non-recompiled addresses.
-    LOG_TRACE(Core_ARM11, "ignoring code invalidation {:08X}+{:X}", start_address, length);
+    // The recompiled code is compiled ahead of time; code written at run time (CROs, loaded
+    // and unloaded as the game goes) runs in the JIT, whose translations must go.
+    LOG_TRACE(Core_ARM11, "code invalidation {:08X}+{:X}", start_address, length);
+    if (jit) {
+        jit->InvalidateCacheRange(start_address, length);
+    }
+}
+
+void ARM_Recomp::ClearInstructionCache() {
+    if (jit) {
+        jit->ClearInstructionCache();
+    }
 }
 
 void ARM_Recomp::ClearExclusiveState() {
