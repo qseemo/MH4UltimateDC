@@ -78,3 +78,27 @@ interpreter one instruction at a time: correct but far too slow for hunts.
   Suspect: a static constructor (DTI registration) that doesn't run or is recompiled wrongly.
   Next: compare the system-call traces thread by thread (`--trace-svc`, JIT vs recompiled) and the
   constructors list.
+
+### Fixed: literals the CRO loader patches (2026-12-02)
+
+The PANIC was a veneer `ldr pc, [pc, #-4]` at `0x00132144` whose literal (`0x00132148`) starts out
+pointing at an "unresolved" stub (`b` to the pure-virtual handler) and is overwritten by the CRO loader
+with the address of the symbol in the module that defines it. The recompiler had folded the stub. The
+static module's import patches (`static.crs`, header `0xF8`: 1,763 R_ARM_ABS32 words, 797 in .text) now
+go to `recompile.py --volatile`, which never folds those words. `tools/crs_patches.py` lists them
+(`--patched`) and the modules' anonymous imports into .text (`--imports`, for `--extra`).
+
+Result: MHXX boots on recompiled code (`-O0` here) through the warnings, save data creation and
+intro to the title in about real time, with 57 CRO functions run in the JIT and no errors.
+
+Recipe (from the player's own dump; nothing game-derived is committed):
+
+```
+ghidra: import code ELF (codebin2elf), analyze, ExportForAgents -> functions.tsv,
+        find_missing_functions -> keep "gap-prologue+data-pointer", CreateFunctionsFromList,
+        re-analyze, ExportForAgents again
+crs_patches.py static.crs ro*.cro --patched volatile.txt --imports cro_imports.txt
+recompile.py --functions functions.tsv --no-data-pointers \
+    --extra <data pointers not inside a Ghidra function> --extra cro_imports.txt \
+    --volatile volatile.txt   (with an empty config/extra_entries.txt)
+```

@@ -24,13 +24,16 @@ MAX_JUMP_TABLE = 4096
 class Image:
     """The program image: `code` holds text|ro|data contiguously from `base`."""
 
-    def __init__(self, code: bytes, base: int, text_size: int):
+    def __init__(self, code: bytes, base: int, text_size: int, volatile: frozenset[int] = frozenset()):
         self.code, self.base, self.text_size = code, base, text_size
         self.text_end = base + text_size
+        # words the program changes at run time (e.g. literals the CRO loader patches with the
+        # address of a symbol in a module): never folded, the code reads them when it runs
+        self.volatile = volatile
 
     def read32(self, a: int) -> int | None:
         off = a - self.base
-        if 0 <= off <= len(self.code) - 4 and not a & 3:
+        if 0 <= off <= len(self.code) - 4 and not a & 3 and a not in self.volatile:
             return struct.unpack_from("<I", self.code, off)[0]
         return None
 

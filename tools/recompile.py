@@ -383,6 +383,9 @@ def main(argv=None) -> int:
     ap.add_argument("--tunables", default=os.path.join(ROOT, "config", "tunables.txt"),
                     help="instructions whose immediate the host can change at run time")
     ap.add_argument("--no-data-pointers", action="store_true", help="don't scan .rodata/.data for code pointers")
+    ap.add_argument("--volatile", help="file of addresses (one per line) of words the program changes at "
+                    "run time, read when the code runs instead of folded into constants: the literals "
+                    "a CRO loader patches with symbols of the modules it loads (tools/crs_patches.py)")
     ap.add_argument("-o", "--out", default=os.path.join(ROOT, "build", "recomp"))
     ap.add_argument("--versions", default=VERSIONS, help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
@@ -396,7 +399,11 @@ def main(argv=None) -> int:
                          "config/'s tables (USA v1.3.0's), so the port's hooks (frame rate, widescreen and "
                          "the rest) would land in the wrong code. Use tools/build_game.py --dump <its update "
                          f".cia>, which moves the addresses first ({version['shifts']})")
-    img = Image(code, header.text.address, code_size(header, code))
+    volatile = frozenset()
+    if args.volatile:
+        with open(args.volatile) as f:
+            volatile = frozenset(int(l.split()[0], 0) for l in f if l.strip() and not l.startswith("#"))
+    img = Image(code, header.text.address, code_size(header, code), volatile)
     segs = None if args.no_data_pointers else [(header.ro.address, header.ro.size), (header.data.address, header.data.size)]
     title_id = struct.unpack_from("<Q", open(args.exheader, "rb").read(), 0x200)[0]   # ARM11 local caps: program id
     res = recompile(img, load_entries(args.functions, args.extra), args.out, data_segments=segs, title_id=title_id,
