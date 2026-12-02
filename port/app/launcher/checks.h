@@ -27,10 +27,17 @@ struct Region {
     u16 update_version;
     const char* code_sha1;
     const char* name;
+    const char* game = "Monster Hunter 4 Ultimate";  ///< the game's title, for the player
 };
+/// Monster Hunter XX (Japan, the 3DS's Double Cross) with its update v1.4.0 (title version 4224):
+/// its code library is built from the player's own dump with Ghidra's function list and the CRO
+/// patches (docs/MHXX.md); build_game.py doesn't build it yet.
+constexpr u64 MHXX_JPN = 0x0004000000197100;
 constexpr Region REGIONS[] = {
     {MH4U_USA, MH4U_UPDATE, UPDATE_VERSION, UpdateCode::TARGET_CODE_SHA1, "USA"},
     {0x0004000000126100, 0x0004000E00126100, UpdateCode::EUR_VERSION, UpdateCode::EUR_CODE_SHA1, "Europe"},
+    {MHXX_JPN, 0x0004000E00197100, 4224, "94819d0901a37d072825abd6128f29fc07088197", "Japan",
+     "Monster Hunter XX"},
 };
 
 /// The region of a game's program id, or nullptr for another game.

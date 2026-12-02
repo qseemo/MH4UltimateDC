@@ -115,7 +115,7 @@ void DrawSetup(State& s) {
     StepTitle(1, "Your game", game_ok);
     const auto game = GameRow(s);
     const std::string game_name =
-        fmt::format("Monster Hunter 4 Ultimate ({})", Checks::RegionOf(s.game.program_id).name);
+        fmt::format("{} ({})", Checks::RegionOf(s.game.program_id).game, Checks::RegionOf(s.game.program_id).name);
     Ui::StatusLine(game.status, game_ok ? game_name : std::string("No game yet"),
                    game_ok ? s.config.game : game.detail);
     Ui::TextDim("A decrypted dump of your cartridge or digital copy: .3ds, .cci or .cxi (GodMode9 makes "

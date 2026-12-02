@@ -163,7 +163,7 @@ std::string Describe(const Game& game) {
     using State = Game::State;
     switch (game.state) {
     case State::Unset:
-        return "Choose your decrypted Monster Hunter 4 Ultimate (.3ds, .cci or .cxi).";
+        return "Choose your decrypted Monster Hunter 4 Ultimate or Monster Hunter XX (.3ds, .cci or .cxi).";
     case State::Missing:
         return "The game file isn't there any more: choose it again.";
     case State::NotA3ds:
@@ -173,13 +173,15 @@ std::string Describe(const Game& game) {
         return fmt::format("This {} is encrypted, and the port can't play an encrypted game (Azahar opens "
                            "decrypted ones only): decrypt it with GodMode9 on your 3DS, or dump your own copy "
                            "again there as a decrypted .3ds, .cci or .cxi.",
-                           FindRegion(game.program_id) ? "copy of Monster Hunter 4 Ultimate"
-                                                       : "game file");
+                           FindRegion(game.program_id)
+                               ? fmt::format("copy of {}", RegionOf(game.program_id).game)
+                               : std::string("game file"));
     case State::OtherGame:
         return fmt::format("This is another 3DS game (program id {:016X}), not Monster Hunter 4 "
-                           "Ultimate for the USA ({:016X}) or Europe ({:016X}), the versions the "
-                           "port is made for.",
-                           game.program_id, REGIONS[0].program_id, REGIONS[1].program_id);
+                           "Ultimate for the USA ({:016X}) or Europe ({:016X}), or Monster Hunter XX "
+                           "({:016X}), the versions the port is made for.",
+                           game.program_id, REGIONS[0].program_id, REGIONS[1].program_id,
+                           REGIONS[2].program_id);
     case State::BadRomFs:
         return "This copy of Monster Hunter 4 Ultimate isn't decrypted properly, or it's damaged: its "
                "headers say it's decrypted, but its RomFS (the game's own files) doesn't start the way a "
@@ -190,7 +192,7 @@ std::string Describe(const Game& game) {
                "game's own files) does, as a copy that stopped part-way would. Copy it again, or dump the "
                "game again with GodMode9 on your 3DS.";
     case State::Ok:
-        return fmt::format("Monster Hunter 4 Ultimate ({}), decrypted.", RegionOf(game.program_id).name);
+        return fmt::format("{} ({}), decrypted.", RegionOf(game.program_id).game, RegionOf(game.program_id).name);
     }
     return "";
 }
