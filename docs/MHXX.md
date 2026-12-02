@@ -53,3 +53,28 @@ interpreter one instruction at a time: correct but far too slow for hunts.
   downloaded), or accept scan candidates only where they don't overlap code already decoded as Thumb.
 - The runner works here with the real game: with `--cpu jit` MHXX reaches "There is no data to load."
   in English (the translated update) at about real time.
+
+## Findings (2026-12-02)
+
+- `tools/recompile.py` always adds `config/extra_entries.txt` (its `--extra` default is appended to, not
+  replaced): with MH4U's 600 entries, MHXX got ARM "functions" in the middle of Thumb code (e.g.
+  `0x00119818`). Run it from a copy whose `config/` has empty `extra_entries.txt`, `hooks.txt`,
+  `tunables.txt` (a per-game config directory is the proper fix).
+- Function list now from Ghidra 12.2 (needs JDK 25): import + auto-analysis, `ExportForAgents`,
+  `find_missing_functions.py`, `CreateFunctionsFromList` with the `gap-prologue+data-pointer` candidates
+  only, re-analysis, export again: 35,648 functions (1,746 Thumb), in about 12 minutes on 2 cores.
+- Seeding: `--no-data-pointers`, plus as `--extra` (a) the data pointers the recompiler would have found
+  that are not strictly inside a Ghidra function (22,733; the 427 inside are mostly mid-function), and
+  (b) the **anonymous imports of the CRO modules from `|static|`** (import module table at CRO header
+  `0xF0`; entries `name, indexed off/num, anonymous off/num`; anonymous entry = segment offset in the
+  static module (`seg | off << 4`), relocation): 4,623 targets in `.text`, 1,130 not in Ghidra's list.
+  `static.crs` itself only names 97 exports.
+- Runtime "missing" addresses are not all function entries: `0x00100672` is a shared epilogue reached
+  by a jump. Never add those as entries; the interpreter handles them.
+- With that (59.9 k functions, 2.77 M instructions, 9 traps, no invalid memory accesses) MHXX boots on
+  recompiled code and runs CRO code in the JIT (roTitle etc.), then hits `svcBreak(PANIC)` at ~2.7 s:
+  a pure virtual call (`0x002E3E50` -> panic) on an MT Framework DTI object reached from
+  `0x00A22B94` (`dti->vfunc8()`: new instance). Same with `MH4U_NO_JIT=1`, so it's the static code.
+  Suspect: a static constructor (DTI registration) that doesn't run or is recompiled wrongly.
+  Next: compare the system-call traces thread by thread (`--trace-svc`, JIT vs recompiled) and the
+  constructors list.
