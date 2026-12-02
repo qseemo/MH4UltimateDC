@@ -181,3 +181,27 @@ jobs:
           name: mh4u-port-windows
           path: artifacts/
           retention-days: 14
+
+  # The mhxx branch: publish each build as the pre-release "mhxx-latest", so the package can be
+  # downloaded without a GitHub account (build artifacts need one). No game code in it.
+  publish-mhxx:
+    needs: mxe
+    if: ${{ github.ref == 'refs/heads/mhxx' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mh4u-port-windows
+          path: pkg
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd pkg && zip -qr ../mh4u-port-windows-mhxx.zip mh4u-port-windows && cd ..
+          gh release view mhxx-latest -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create mhxx-latest -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
+                 --title "MHXX branch (latest build)" --notes "Built from the mhxx branch. No game code included."
+          gh release upload mhxx-latest mh4u-port-windows-mhxx.zip -R "$GITHUB_REPOSITORY" --clobber
+          gh release edit mhxx-latest -R "$GITHUB_REPOSITORY" --notes "Built from ${GITHUB_SHA} (mhxx branch). No game code included."
