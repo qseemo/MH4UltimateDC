@@ -72,7 +72,10 @@ import sevenzip  # noqa: E402
 
 # The versions the port runs (config/versions.json): program id -> (its update, the region's name).
 REGIONS = {0x0004000000126300: (0x0004000E00126300, "USA"),      # update v1.3.0
-           0x0004000000126100: (0x0004000E00126100, "Europe")}   # update v1.1.0
+           0x0004000000126100: (0x0004000E00126100, "Europe"),   # update v1.1.0
+           # Monster Hunter XX (Japan), update v1.4.0: RomFS and texture mods (its code mods need
+           # its code library rebuilt, which build_game.py doesn't do yet: docs/MHXX.md)
+           0x0004000000197100: (0x0004000E00197100, "Japan (MHXX)")}
 MH4U_TITLES = set(REGIONS) | {update for update, _ in REGIONS.values()}
 MH4U_USA = 0x0004000000126300   # the game most mods' code patches are made for
 # The game this run is for (set_game; main chooses it): names Azahar's mods and texture folders
@@ -143,10 +146,10 @@ def default_user_dir() -> str:
 
 
 def set_game(program_id: int) -> None:
-    """The game whose folders this run uses: MH4U for the USA or for Europe."""
+    """The game whose folders this run uses: MH4U for the USA or for Europe, or MHXX."""
     global PROGRAM_ID, UPDATE_ID
     if program_id not in REGIONS:
-        raise Error("usage", f"{program_id:016X} isn't a version of MH4U the port runs "
+        raise Error("usage", f"{program_id:016X} isn't a version of MH4U or MHXX the port runs "
                              f"({', '.join(f'{p:016X}' for p in REGIONS)})")
     PROGRAM_ID, UPDATE_ID = program_id, REGIONS[program_id][0]
 

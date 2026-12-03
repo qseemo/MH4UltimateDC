@@ -36,7 +36,8 @@ import urllib.error
 import urllib.request
 import zipfile
 
-REPO = "CompaLarios18/MH4UltimateDC"
+# the mhxx branch updates from this fork's releases (its Windows build publishes one per commit)
+REPO = "qseemo/MH4UltimateDC"
 API = "https://api.github.com"
 USER_AGENT = "mh4u-port-updater"
 ASSETS = {

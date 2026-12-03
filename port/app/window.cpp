@@ -6,6 +6,7 @@
 #include <SDL.h>
 #include <fmt/format.h>
 
+#include "brand.h"
 #include "common/logging/log.h"
 #include "config.h"
 #include "core/core.h"
@@ -428,7 +429,7 @@ void Window::PollEvents() {
         }
         if (now - last_title >= TITLE_EVERY_MS) {
             last_title = now;
-            SDL_SetWindowTitle(render_window, fmt::format("MH4U PC port | {:.0f} fps", fps).c_str());
+            SDL_SetWindowTitle(render_window, fmt::format("{} | {:.0f} fps", App::Brand::AppName(), fps).c_str());
         }
         Ui::Frame(); // the in-game menu's frame, when it is up
     }

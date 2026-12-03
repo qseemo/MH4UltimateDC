@@ -24,6 +24,7 @@
 #include <SDL.h>
 #include <fmt/format.h>
 
+#include "brand.h"
 #include "common/common_types.h"
 #include "common/detached_tasks.h"
 #include "common/file_util.h"
@@ -398,7 +399,7 @@ int Run(const std::vector<std::string>& argv) {
             LOG_WARNING(Frontend, "{} isn't there any more", game);
         }
         game = App::Dialog::OpenFile(
-            "Choose your Monster Hunter 4 Ultimate (decrypted .3ds, .cci or .cxi)",
+            "Choose your Monster Hunter 4 Ultimate or Monster Hunter XX (decrypted .3ds, .cci or .cxi)",
             {"3ds", "cci", "cxi", "app"});
         if (game.empty()) {
             App::Dialog::Message(TITLE,
@@ -411,6 +412,7 @@ int Run(const std::vector<std::string>& argv) {
         config.game = game;
         App::Save(config);
     }
+    App::Brand::SetGameFile(game);  // the windows' titles: MH4U or MHXX
 
     App::Apply(config);
     LOG_INFO(Frontend, "{}", App::Input::ControllerDescription());

@@ -10,6 +10,7 @@
 #include <fmt/format.h>
 #include <imgui.h>
 
+#include "brand.h"
 #include "common/file_util.h"
 #include "common/logging/log.h"
 #include "common/settings.h"
@@ -436,7 +437,7 @@ void Menu::Draw() {
 void Menu::DrawHeader() {
     const ImGuiStyle& style = ImGui::GetStyle();
     const float em = ImGui::GetFontSize();
-    const char* title = "MH4U PC port";
+    const char* title = App::Brand::AppName();
     const char* quit = "Quit game";
     const char* back = "Back to the game";
     const float quit_width = ImGui::CalcTextSize(quit).x + style.FramePadding.x * 2;

@@ -1,4 +1,5 @@
 #include "launcher/launcher.h"
+#include "brand.h"
 #include "icon.h"
 
 #include <algorithm>
@@ -379,7 +380,7 @@ void TopBar(State& s) {
     const float scale = Ui::Scale();
     ImGui::BeginGroup();
     Ui::PushFont(1.7f, true);
-    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(Ui::Color::Accent), "MH4U");
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(Ui::Color::Accent), "%s", App::Brand::Short());
     Ui::PopFont();
     ImGui::SameLine(0, 10.0f * scale);
     ImGui::BeginGroup();
@@ -388,7 +389,7 @@ void TopBar(State& s) {
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(Ui::Color::Text), "PC PORT");
     Ui::PopFont();
     Ui::PushFont(0.7f);
-    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(Ui::Color::Dim), "Monster Hunter 4 Ultimate");
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(Ui::Color::Dim), "%s", App::Brand::Title());
     Ui::PopFont();
     ImGui::EndGroup();
     ImGui::EndGroup();
@@ -983,6 +984,7 @@ void State::Message(const std::string& title, const std::string& text) {
 
 void State::Recheck() {
     game = Checks::CheckGame(config.game);
+    App::Brand::SetGame(game.program_id);
     update = Checks::CheckUpdate(game.program_id);
     // (no game yet: the library of the installed update's region, which a build from it makes)
     library_exists =
@@ -1262,7 +1264,7 @@ void State::Play(int stage) {
 }
 
 std::string AppVersion() {
-    std::string version = "MH4U PC port";
+    std::string version = App::Brand::AppName();
     if (std::string(MH4U_PORT_COMMIT).size() > 0) {
         version += fmt::format(" {}", MH4U_PORT_COMMIT);
     }
@@ -1323,7 +1325,7 @@ Result Run(App::Config& config, bool show) {
     SDL_GetDisplayUsableBounds(0, &usable);
     const int width = std::min(1280, usable.w * 9 / 10);
     const int height = std::min(720, usable.h * 9 / 10);
-    SDL_Window* window = SDL_CreateWindow("MH4U PC port", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+    SDL_Window* window = SDL_CreateWindow(App::Brand::AppName(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                           width, height,
                                           SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_HIDDEN);
     if (!window) {

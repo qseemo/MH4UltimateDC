@@ -182,8 +182,9 @@ jobs:
           path: artifacts/
           retention-days: 14
 
-  # The mhxx branch: publish each build as the pre-release "mhxx-latest", so the package can be
-  # downloaded without a GitHub account (build artifacts need one). No game code in it.
+  # The mhxx branch: publish each build as a release of its own (mhxx-<commit>), the latest one,
+  # with the package under the name tools/update.py looks for: the launcher's Update installs
+  # it, and it downloads without a GitHub account (build artifacts need one). No game code in it.
   publish-mhxx:
     needs: mxe
     if: ${{ github.ref == 'refs/heads/mhxx' }}
@@ -199,9 +200,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd pkg && zip -qr ../mh4u-port-windows-mhxx.zip mh4u-port-windows && cd ..
-          gh release view mhxx-latest -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
-            || gh release create mhxx-latest -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
-                 --title "MHXX branch (latest build)" --notes "Built from the mhxx branch. No game code included."
-          gh release upload mhxx-latest mh4u-port-windows-mhxx.zip -R "$GITHUB_REPOSITORY" --clobber
-          gh release edit mhxx-latest -R "$GITHUB_REPOSITORY" --notes "Built from ${GITHUB_SHA} (mhxx branch). No game code included."
+          cd pkg && zip -q -r -9 ../mh4u-port-windows.zip mh4u-port-windows && cd ..
+          tag="mhxx-${GITHUB_SHA::7}"
+          gh release create "$tag" mh4u-port-windows.zip -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --latest --title "MHXX branch $tag" \
+            --notes "Windows build of the mhxx branch at ${GITHUB_SHA}. No game code included: the code library is built from your own dump (docs/MHXX.md)."

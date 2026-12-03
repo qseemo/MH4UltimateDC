@@ -6,6 +6,7 @@
 #include <thread>
 #include <SDL.h>
 
+#include "brand.h"
 #include "common/logging/log.h"
 #include "common/settings.h"
 #include "config.h"
@@ -27,7 +28,7 @@ public:
         : Window(system_, config, is_secondary_) {}
 
     bool Init(bool start_fullscreen) {
-        render_window = SDL_CreateWindow("MH4U PC port", SDL_WINDOWPOS_CENTERED,
+        render_window = SDL_CreateWindow(App::Brand::AppName(), SDL_WINDOWPOS_CENTERED,
                                          SDL_WINDOWPOS_CENTERED, 1280, 720, BaseFlags());
         if (!render_window) {
             LOG_CRITICAL(Frontend, "no window: {}", SDL_GetError());

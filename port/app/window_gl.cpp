@@ -4,6 +4,7 @@
 #include <SDL.h>
 #include <glad/glad.h>
 
+#include "brand.h"
 #include "common/logging/log.h"
 #include "common/settings.h"
 #include "config.h"
@@ -80,7 +81,7 @@ public:
             SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, gles ? 2 : 3);
             SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK,
                                 gles ? SDL_GL_CONTEXT_PROFILE_ES : SDL_GL_CONTEXT_PROFILE_CORE);
-            render_window = SDL_CreateWindow("MH4U PC port", SDL_WINDOWPOS_CENTERED,
+            render_window = SDL_CreateWindow(App::Brand::AppName(), SDL_WINDOWPOS_CENTERED,
                                              SDL_WINDOWPOS_CENTERED, 1280, 720,
                                              BaseFlags() | SDL_WINDOW_OPENGL);
             if (!render_window) {

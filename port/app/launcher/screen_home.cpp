@@ -3,6 +3,7 @@
 #include <fmt/format.h>
 #include <imgui.h>
 
+#include "brand.h"
 #include "launcher/state.h"
 #include "launcher/ui.h"
 
@@ -61,7 +62,7 @@ void DrawHome(State& s) {
     } else if (!s.SetupComplete()) {
         Ui::TextDim("The setup isn't complete: the game would run without the port's code library.");
     } else {
-        Ui::TextDim(fmt::format("Monster Hunter 4 Ultimate, {}", FileName(s.config.game)));
+        Ui::TextDim(fmt::format("{}, {}", App::Brand::Title(), FileName(s.config.game)));
     }
     ImGui::Spacing();
     ImGui::Spacing();
