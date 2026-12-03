@@ -10,6 +10,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <sstream>
 #include <string_view>
 #include <vector>
@@ -102,6 +103,8 @@ struct Options {
                                     // window shape (SetWindowSize), resolved by Install
     bool wide_render = false;  // wide_render / MH4U_WIDE_RENDER: render the wider image itself
     u32 trace_every = 0;    // trace_frames / MH4U_TRACE_FRAMES: log frame timing every n frames
+    float mhxx_snapshots = 0; // mhxx_snapshots / MH4U_MHXX_SNAPSHOTS: every n seconds, MHXX's player
+                              // objects to log/mhxx_snap/ (research for the port's HUD), 0 = off
     bool trace_panels = false;  // trace_panels / MH4U_TRACE_PANELS: log touch-panel activity
     u32 render_set = 0, render_clear = 0;  // render_flags_set/_clear: bits of the render word
     bool dither = true;     // dither / MH4U_DITHER: the game's dither pattern on both screens
@@ -303,6 +306,8 @@ void Set(Options& o, const std::string& key, const std::string& value) {
         o.trace_every = static_cast<u32>(std::max(0L, std::strtol(value.c_str(), nullptr, 10)));
     } else if (key == "trace_filters") {
         o.trace_filters = IsOn(value);
+    } else if (key == "mhxx_snapshots") {
+        o.mhxx_snapshots = std::max(0.0f, std::strtof(value.c_str(), nullptr));
     } else {
         for (const auto& [name, bit] : FILTER_OPTIONS) {
             if (key == name) {
@@ -367,7 +372,8 @@ Options LoadOptions(std::vector<std::string>& log) {
         {"MH4U_DEPTH_OF_FIELD", "depth_of_field"},
         {"MH4U_RADIAL_BLUR", "radial_blur"},
         {"MH4U_HAZE", "haze"},
-        {"MH4U_TRACE_FILTERS", "trace_filters"}};
+        {"MH4U_TRACE_FILTERS", "trace_filters"},
+        {"MH4U_MHXX_SNAPSHOTS", "mhxx_snapshots"}};
     for (const auto& [var, key] : env) {
         if (const char* value = std::getenv(var)) {
             Set(o, key, value);
@@ -388,6 +394,76 @@ float RefreshRate() {
 
 /// sMain::updateFrameTiming(this): the frame limiter. Delta time is counted in 1/60 s
 /// whatever the cap, and gameplay scales with it, so the cap is what limits the frame rate.
+// MHXX's sPlayer singleton (its destructor 0x0098d73c clears this global; its DTI 0x00d839b8 gives
+// it 0x84a0 bytes).
+constexpr u32 MHXX_SPLAYER_INSTANCE = 0x00d3bca8;
+constexpr u32 MHXX_SPLAYER_SIZE = 0x84a0;
+
+/// Research for the port's HUD: sPlayer and what it points to (64 KiB of each, 4 KiB of what those
+/// point to) into log/mhxx_snap/NNNNNN.bin: "MXS1", frame, count, then (address, size, bytes)...
+void MhxxSnapshot() {
+    auto& system = Core::System::GetInstance();
+    const auto process = system.Kernel().GetCurrentProcess();
+    if (!process) {
+        return;
+    }
+    auto& memory = system.Memory();
+    auto valid = [&](u32 a, u32 size) {
+        return a >= 0x08000000 && a < 0x10000000 && !(a & 3) && memory.IsValidVirtualAddress(*process, a) &&
+               memory.IsValidVirtualAddress(*process, a + size - 1);
+    };
+    std::vector<std::pair<u32, u32>> regions;  // address, size
+    std::set<u32> seen;
+    u32 player = 0;
+    memory.ReadBlock(*process, MHXX_SPLAYER_INSTANCE, &player, 4);
+    if (!valid(player, MHXX_SPLAYER_SIZE)) {
+        return;
+    }
+    regions.emplace_back(player, MHXX_SPLAYER_SIZE);
+    seen.insert(player);
+    std::vector<u8> top(MHXX_SPLAYER_SIZE);
+    memory.ReadBlock(*process, player, top.data(), top.size());
+    auto covered = [&](u32 p) {
+        return std::any_of(regions.begin(), regions.end(),
+                           [p](const auto& r) { return p >= r.first && p < r.first + r.second; });
+    };
+    std::vector<u32> level1;
+    for (u32 off = 0; off + 4 <= top.size() && level1.size() < 64; off += 4) {
+        u32 p;
+        std::memcpy(&p, top.data() + off, 4);
+        if (!seen.count(p) && !covered(p) && valid(p, 0x10000)) {
+            seen.insert(p);
+            level1.push_back(p);
+            regions.emplace_back(p, 0x10000);
+        }
+    }
+    for (const u32 base : level1) {
+        std::vector<u8> obj(0x1000);
+        memory.ReadBlock(*process, base, obj.data(), obj.size());
+        for (u32 off = 0; off + 4 <= obj.size() && regions.size() < 400; off += 4) {
+            u32 p;
+            std::memcpy(&p, obj.data() + off, 4);
+            if (!seen.count(p) && !covered(p) && valid(p, 0x1000)) {
+                seen.insert(p);
+                regions.emplace_back(p, 0x1000);
+            }
+        }
+    }
+    const std::string dir = FileUtil::GetUserPath(FileUtil::UserPath::LogDir) + "mhxx_snap/";
+    FileUtil::CreateFullPath(dir);
+    std::ofstream out(fmt::format("{}{:06}.bin", dir, frames), std::ios::binary);
+    const u32 head[3] = {0x3153584D, static_cast<u32>(frames), static_cast<u32>(regions.size())};
+    out.write(reinterpret_cast<const char*>(head), sizeof head);
+    std::vector<u8> buf;
+    for (const auto& [a, size] : regions) {
+        buf.resize(size);
+        memory.ReadBlock(*process, a, buf.data(), size);
+        const u32 rh[2] = {a, size};
+        out.write(reinterpret_cast<const char*>(rh), sizeof rh);
+        out.write(reinterpret_cast<const char*>(buf.data()), size);
+    }
+}
+
 void UpdateFrameTiming(RCtx* ctx, RFunc original) {
     const u32 main = ctx->r[0];
     if (options.fps_cap > 0) {
@@ -398,6 +474,12 @@ void UpdateFrameTiming(RCtx* ctx, RFunc original) {
         return;
     }
     ++frames;  // MHXX counts frames here (its frame hook leaves `frames` alone)
+    if (options.mhxx_snapshots > 0) {
+        const u64 every = std::max<u64>(1, static_cast<u64>(options.mhxx_snapshots * 60.0f));
+        if (frames % every == 0) {
+            MhxxSnapshot();
+        }
+    }
     if (options.trace_every && frames % options.trace_every == 0) {
         // MHXX has no frame hook with the MH4U globals: the trace from the limiter's own object
         const u32 render = rd32(ctx, main + MHXX_SMAIN_RENDER);
@@ -1675,6 +1757,9 @@ std::vector<std::string> Install(const RCodeInfo& info) {
                                           (WideRows() - TOP_ROWS) / 2));
             }
         }
+    }
+    if (game_mhxx && options.mhxx_snapshots > 0) {
+        log.push_back(fmt::format("MHXX: player memory to log/mhxx_snap/ every {} s", options.mhxx_snapshots));
     }
     if (options.trace_every) {
         log.push_back(fmt::format("tracing frame timing every {} frames", options.trace_every));
