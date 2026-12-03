@@ -209,6 +209,13 @@ bool IsOff(const std::string& value) {
 Options options;
 u64 frames = 0;
 int missing_hook_points = 0;  // in the code library Install saw last
+
+// Monster Hunter XX (Japan, update v1.4.0) runs on the same engine with other addresses. Only
+// the hooks in HOOKS_MHXX are ported (their functions checked in its code, docs/MHXX.md); the
+// MH4U addresses below (globals, offsets of the HUD and the touch panels) mean nothing there,
+// so the hooks that read them are left out or skip that part while this is set.
+constexpr u64 MHXX_TITLE = 0x0004000000197100ull;
+bool game_mhxx = false;
 std::atomic<bool> quest_map_off{false};  // ToggleQuestMap: the whole touch screen in quests too
 
 // The frontend's surface shape (Port::SetWindowSize), for `widescreen = match`.
@@ -380,10 +387,21 @@ float RefreshRate() {
 /// sMain::updateFrameTiming(this): the frame limiter. Delta time is counted in 1/60 s
 /// whatever the cap, and gameplay scales with it, so the cap is what limits the frame rate.
 void UpdateFrameTiming(RCtx* ctx, RFunc original) {
+    const u32 main = ctx->r[0];
     if (options.fps_cap > 0) {
-        WriteF32(ctx, ctx->r[0] + SMAIN_CAP, options.fps_cap);
+        WriteF32(ctx, main + SMAIN_CAP, options.fps_cap);
     }
     original(ctx);
+    if (!game_mhxx) {
+        return;
+    }
+    ++frames;  // MHXX counts frames here (its frame hook leaves `frames` alone)
+    if (options.trace_every && frames % options.trace_every == 0) {
+        // MHXX has no frame hook with the MH4U globals: the trace from the limiter's own object
+        LOG_INFO(Frontend, "frame {}: delta {:.3f} fps {:.2f} rate {:.1f} cap {:.1f}", frames,
+                 ReadF32(ctx, main + SMAIN_DELTA), ReadF32(ctx, main + SMAIN_FPS),
+                 ReadF32(ctx, main + SMAIN_RATE), ReadF32(ctx, main + SMAIN_CAP));
+    }
 }
 
 /// sMhMain::frame(this): one iteration of the main loop.
@@ -408,6 +426,11 @@ void Frame(RCtx* ctx, RFunc original) {
     if (frames == 0 && RefreshRate() > 0) {
         // the game presents at most once per VBlank: more VBlanks allow more than 60 fps
         Core::System::GetInstance().GPU().SetRefreshRate(RefreshRate());
+    }
+    if (game_mhxx) {
+        // the rest reads MH4U's globals (render flags, wide transfer, quest HUD): not ported yet
+        original(ctx);
+        return;
     }
     const u32 clear = options.render_clear | (options.dither ? 0 : RENDER_DITHER) |
                       (options.stereo_3d ? 0 : RENDER_STEREO) | (options.antialiasing ? 0 : RENDER_ANTIALIASING);
@@ -449,6 +472,12 @@ void Frame(RCtx* ctx, RFunc original) {
 
 /// Whether `camera` is shown on the bottom screen (only top-screen views get widened).
 bool OnBottomScreen(RCtx* ctx, u32 camera) {
+    if (game_mhxx) {
+        // MHXX: by the camera's shape (uCamera::mAspect, +0x38, the same field in its code): the
+        // bottom screen's views are 320x240, the top screen's 400x240
+        const float aspect = ReadF32(ctx, camera + 0x38);
+        return std::fabs(aspect - 320.0f / 240.0f) < 0.01f || std::fabs(aspect - 240.0f / 320.0f) < 0.01f;
+    }
     const u32 scamera = rd32(ctx, SCAMERA_INSTANCE);
     if (scamera == 0) {
         return false;
@@ -1515,6 +1544,16 @@ constexpr Hook HOOKS[] = {
     {0x003808ac, "uOutlineFilter::render", FilterRender},
     {0x00385c34, "uTVNoiseFilter::render", FilterRender},
 };
+// MHXX (Japan v1.4.0, config/hooks_mhxx.txt): the hooks whose functions were found in its code and
+// whose hook reads nothing of MH4U's. Same engine, same object layouts for these: sMain's limiter
+// (mMaxFps +0x30, mDeltaTime +0x5c by its property list), uMhCamera's mFovType +0xd4 and mAspect +0x38.
+constexpr Hook HOOKS_MHXX[] = {
+    {0x0088e120, "sMain::updateFrameTiming", UpdateFrameTiming},
+    {0x001cbe20, "sMhMain::frame", Frame},
+    {0x00402470, "uMhCamera::getProjMatrix", GetProjMatrix},
+    {0x00254bdc, "uCameraA::getProjMatrix", GetProjMatrix},  // a camera class's own, MHXX's name
+    {0x002d5094, "uCamera::getProjMatrix", GetProjMatrix},   // shared by four camera classes
+};
 // A hook point the hooks call rather than wrap (config/hooks.txt names it, so that its address
 // in each version comes from the library)
 constexpr Hook QUEST_LIST_RELEASE = {0x006bc838, "QuestHolder::releaseQuestList", nullptr};
@@ -1549,6 +1588,25 @@ std::vector<std::string> Install(const RCodeInfo& info) {
     // a new boot (Azahar can start the game again in the same process): nothing carries over
     // from the last one, whose emulated clock and game objects are gone
     frames = 0;
+    game_mhxx = info.title_id == MHXX_TITLE;
+    if (game_mhxx && options.wide_render) {
+        // the wider render targets need hooks MHXX doesn't have yet: the picture is widened by
+        // the projection and stretched instead (wide_render = 0)
+        options.wide_render = false;
+        log.push_back("wide_render: not for Monster Hunter XX yet, the 3D view is widened instead");
+    }
+    if (game_mhxx) {
+        // what needs hooks or addresses MHXX doesn't have yet is off (the game's own), so that the
+        // log and the rest of the code say what actually happens
+        options.kick_button = options.target_button = 0;
+        options.skip_button = options.skip_end_buttons = 0;
+        options.quest_overlay.on = options.target_overlay.on = false;
+        options.dither = options.stereo_3d = options.antialiasing = true;
+        options.render_set = options.render_clear = 0;
+        options.filters_off = 0;
+        options.trace_panels = options.trace_filters = false;
+        options.trace_layout = 0;
+    }
     owner_regions.clear();
     quest_start_held = 0;
     quest_list_release = quest_start = 0;
@@ -1691,7 +1749,14 @@ std::vector<std::string> Install(const RCodeInfo& info) {
     }
     missing_hook_points = 0;
     panel_touch_allowed_return = PANEL_TOUCH_ALLOWED_RETURN;
-    for (const Hook& hook : HOOKS) {
+    if (game_mhxx) {
+        log.push_back("Monster Hunter XX: frame rate and widescreen (3D view) hooks; the HUD and "
+                      "touch-screen hooks aren't ported to it yet");
+    }
+    const Hook* const hooks_begin = game_mhxx ? std::begin(HOOKS_MHXX) : std::begin(HOOKS);
+    const Hook* const hooks_end = game_mhxx ? std::end(HOOKS_MHXX) : std::end(HOOKS);
+    for (const Hook* it = hooks_begin; it != hooks_end; ++it) {
+        const Hook& hook = *it;
         const u32 addr = HookAddress(info, hook);
         const bool set = addr != 0 && info.set_hook(addr, hook.fn) != 0;
         if (hook.fn == QuestPanels) {
@@ -1711,7 +1776,7 @@ std::vector<std::string> Install(const RCodeInfo& info) {
             quest_start = addr;
         }
     }
-    quest_list_release = quest_start ? HookAddress(info, QUEST_LIST_RELEASE) : 0;
+    quest_list_release = quest_start && !game_mhxx ? HookAddress(info, QUEST_LIST_RELEASE) : 0;
     if (quest_start && !quest_list_release) {
         log.push_back(fmt::format("no hook point for {} in the code library (rebuild it): the quest "
                                   "list isn't rebuilt when a quest's file is late",

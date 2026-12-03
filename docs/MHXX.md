@@ -102,3 +102,22 @@ recompile.py --functions functions.tsv --no-data-pointers \
     --extra <data pointers not inside a Ghidra function> --extra cro_imports.txt \
     --volatile volatile.txt   (with an empty config/extra_entries.txt)
 ```
+
+## Findings (2026-12-03): the first hooks
+
+- **Frame rate.** `sMain`'s property list (`0x0088d530`: `mActualFps` +0x34, `mMaxFps` +0x30, base rate +0x2c,
+  `mDeltaTime` +0x5c, `mGlobalSpeed` +0x68) has MH4U's layout. `sMhMain`'s property list `0x001caf2c` is
+  slot 4 of its vtable `0x00cc069c`; slot 7, `0x001cbe20`, is the frame, and its first call after the
+  first one, `0x0088e120`, is the limiter (`sMain::updateFrameTiming`). The port's cap hook works as for
+  MH4U: in the runner (`MH4U_FPS=60`) the warnings, the intro and the title run at 60 fps with delta 1.0
+  (normal speed); the opening film plays at its own 30, as in MH4U.
+- **Widescreen (3D view).** `uCamera`'s vtable is `0x00cf924c` (slots 19 and 20 pure); `uMhCamera`'s
+  `0x00ccb490`: slot 20, `0x00402470`, is `getProjMatrix` (`mFovType` +0xd4, `mAspect` +0x38, then the
+  perspective `0x0099defc`, as in MH4U). Two other `getProjMatrix` (`0x002d5094`, shared by four camera
+  classes, and `0x00254bdc`) only call the perspective. No 3D scene was reached in the runner to see it.
+  The bottom screen's cameras are told apart by `mAspect` (MHXX has no `sMhCamera` global found yet).
+- `config/hooks_mhxx.txt` lists them (recompile with `--hooks config/hooks_mhxx.txt`); `hooks.cpp` uses
+  `HOOKS_MHXX` when the library's title is MHXX's, and turns off what needs MH4U's addresses (render
+  flags, wide render, HUD, touch panels, kick/target/skip buttons).
+- Next: the render flags (`sLtRender` is `[sMhMain+0x2f0]`, its `mDisplaySkip` at +0x8ae0 against MH4U's
+  +0x8aa8), the touch panels and the quest map for the single-screen layout, the HUD to the edges.

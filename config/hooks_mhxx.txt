@@ -1,0 +1,8 @@
+# Hook points for Monster Hunter XX (Japan, 0004000000197100, update v1.4.0): the functions of
+# config/hooks.txt found in its code, under the same names (port/src/hooks.cpp, HOOKS_MHXX).
+# Format as config/hooks.txt. Found from the engine's property lists and vtables (docs/MHXX.md).
+0x0088e120 sMain::updateFrameTiming   # frame-rate cap: mMaxFps at +0x30 as in MH4U (sMain's property list 0x0088d530)
+0x001cbe20 sMhMain::frame             # one frame: sMhMain's vtable 0x00cc069c, slot 7 (calls the limiter first)
+0x00402470 uMhCamera::getProjMatrix   # widescreen: mFovType +0xd4, mAspect +0x38 (vtable 0x00ccb490, slot 20)
+0x00254bdc uCameraA::getProjMatrix    # widescreen: a camera class's own (vtable 0x00cc2684)
+0x002d5094 uCamera::getProjMatrix     # widescreen: shared by four camera classes (vtables 0x00cc7d88, ...)
