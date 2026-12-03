@@ -43,6 +43,12 @@ class Image:
             return struct.unpack_from("<H", self.code, off)[0]
         return None
 
+    def read8(self, a: int) -> int | None:
+        off = a - self.base
+        if 0 <= off < len(self.code):
+            return self.code[off]
+        return None
+
     def in_text(self, a: int) -> bool:
         return self.base <= a < self.text_end
 
@@ -58,6 +64,7 @@ class Function:
     ijump_targets: dict[int, list[int]] = field(default_factory=dict)  # local computed-jump targets
     fall_tail: dict[int, int] = field(default_factory=dict)
     jtabs: dict[int, list[int]] = field(default_factory=dict)
+    jt_bytes: dict[int, list[int]] = field(default_factory=dict)  # tswitch8: the offset bytes, default last
     calls: set[tuple[int, str]] = field(default_factory=set)
     problems: list[str] = field(default_factory=list)
     vector_insns: int = 0                                  # instructions run in short-vector mode
@@ -400,10 +407,43 @@ class Analyzer:
             return "bad"
         return "goto"
 
+    # RVCT's Thumb switch helper (__ARM_common_switch8): `blx helper` with r3 the index and, after
+    # the call, a byte table: the count N, N offsets, the default's offset (halfwords from LR)
+    SWITCH8 = (0xE55EC001, 0xE153000C, 0x27DE300C, 0x37DE3003, 0xE08EC083, 0xE12FFF1C)
+
+    def is_switch8(self, addr: int) -> bool:
+        return all(self.img.read32(addr + 4 * i) == w for i, w in enumerate(self.SWITCH8))
+
+    def switch8_table(self, ret: int) -> tuple[list[tuple[int, int]], tuple[int, int]] | None:
+        """The (offset byte, Thumb target) of each case and of the default, for a table at `ret`."""
+        n = self.img.read8(ret)
+        if not n:
+            return None
+        out = []
+        for i in range(n + 1):
+            b = self.img.read8(ret + 1 + i)
+            if b is None or not self.img.in_text(ret + 2 * b):
+                return None
+            out.append((b, ret + 2 * b))
+        return out[:n], out[n]
+
     def _step(self, f: Function, ins: Insn, entries: dict[int, str], work: list[int]) -> bool:
         k = ins.kind
         if k in (OP, SVC):
             return True
+        if ins.jt_kind == "tswitch8" or (k == BL and f.mode == "thumb" and ins.target_mode == "arm"
+                                         and not ins.conditional and self.is_switch8(ins.target)):
+            # (decoded instructions are shared between functions: one reached again is already a JTAB)
+            table = self.switch8_table(ins.addr + 4)
+            if table is not None:
+                cases, default = table
+                ins.kind, ins.jt_kind, ins.jt_index, ins.jt_base = JTAB, "tswitch8", 3, ins.addr + 4
+                f.jtabs[ins.addr] = [t for _, t in cases]
+                f.jt_bytes[ins.addr] = [b for b, _ in cases] + [default[0]]
+                for t in [t for _, t in cases] + [default[1]]:
+                    f.labels.add(t)
+                    work.append(t)
+                return False
         if k == BL:
             f.calls.add((ins.target, ins.target_mode))
             if not ins.conditional and self.inline_arg_callee(ins.target, ins.target_mode):

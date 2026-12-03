@@ -482,3 +482,72 @@ def test_code_cave_runs_like_the_patched_code(tmp_path):
     res = recompile.recompile(Image(bytes(page), base, 0x20), {base: "arm", base + 0x10: "arm"},
                               str(tmp_path / "plain"), log=lambda *a: None)
     assert base + 0x800 not in res["funcs"] and res["report"]["trap_instructions"] == 1
+
+
+# RVCT's Thumb switch: `blx __ARM_common_switch8` with the index in r3 and a byte table after
+# the call (the count, an offset in halfwords from LR for each case, then the default's). Found in
+# Monster Hunter XX, where the cases were left to the interpreter.
+THUMB_SWITCH8 = r"""
+    .syntax unified
+    .text
+    .arm
+    .global switch8_helper
+    .type switch8_helper, %function
+switch8_helper:
+    ldrb    ip, [lr, #-1]
+    cmp     r3, ip
+    ldrbhs  r3, [lr, ip]
+    ldrblo  r3, [lr, r3]
+    add     ip, lr, r3, lsl #1
+    bx      ip
+
+    .thumb
+    .global tswitch
+    .type tswitch, %function
+    .thumb_func
+tswitch:                            @ r0: index -> r0: the case's value
+    push    {r4, lr}
+    movs    r3, r0
+    blx     switch8_helper
+table:
+    .byte   3
+    .byte   (case0 - table) / 2
+    .byte   (case1 - table) / 2
+    .byte   (case2 - table) / 2
+    .byte   (default - table) / 2
+    .balign 2
+case0:
+    movs    r0, #10
+    pop     {r4, pc}
+case1:
+    movs    r0, #21
+    adds    r0, r0, r1
+    pop     {r4, pc}
+case2:
+    movs    r0, #32
+    pop     {r4, pc}
+default:
+    movs    r0, #99
+    pop     {r4, pc}
+"""
+
+
+def test_thumb_switch8_helper(tmp_path):
+    res, entries, verdicts = _recompile_and_compare(tmp_path, {"s.S": THUMB_SWITCH8}, cases=48)
+    by_name = {}
+    for line in subprocess.run(["llvm-readelf", "-s", str(tmp_path / "p.elf")], capture_output=True,
+                               text=True, check=True).stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 8 and parts[3] == "FUNC":
+            by_name[parts[7]] = int(parts[1], 16) & ~1
+    f = res["funcs"][by_name["tswitch"]]
+    assert [len(t) for t in f.jtabs.values()] == [3]          # the three cases, the default apart
+    assert verdicts[by_name["tswitch"]][0] == "pass", verdicts[by_name["tswitch"]]
+    # decoded instructions are shared: a second function reaching the same call keeps the table
+    from recomp.analysis import Analyzer, Image
+    code = (tmp_path / "p.bin").read_bytes()
+    an = Analyzer(Image(code, 0x00100000, len(code)))
+    entries = {by_name["tswitch"]: "thumb", by_name["switch8_helper"]: "arm"}
+    for _ in range(2):
+        g = an.analyze(by_name["tswitch"], "thumb", entries)
+        assert [len(t) for t in g.jtabs.values()] == [3] and not g.problems

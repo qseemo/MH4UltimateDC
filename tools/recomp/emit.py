@@ -148,6 +148,15 @@ class FunctionEmitter:
                 # through expect_next, as LR may hold something else by now)
                 out = wrap(ins, ins.body + [f"u32 t_ = {ins.pcexpr};", "if (RC_IS_RETURN(t_)) RC_RET(t_);",
                                             "RC_FALL_EXPECT();", FLUSH, "rc_call(ctx, t_);", "return;"])
+        elif k == JTAB and ins.jt_kind == "tswitch8":
+            # the helper leaves LR at the table (Thumb), R3 the offset byte, IP the target
+            ret, offs = ins.jt_base, f.jt_bytes[ins.addr]
+            def go(b: int) -> str:
+                return f"R(3) = {b}u; R(12) = {hexc(ret + 1 + 2 * b)}; goto {label(ret + 2 * b)};"
+            cases = " ".join(f"case {i}u: {go(b)}" for i, b in enumerate(offs[:-1]))
+            # and the flags of its `cmp r3, ip` against the count
+            out = wrap(ins, [f"R(14) = {hexc(ret + 1)};", f"(void)rc_subs(ctx, R(3), {len(offs) - 1}u, 1);",
+                             f"switch (R(3)) {{ {cases} default: {go(offs[-1])} }}"])
         elif k == JTAB:
             cases = " ".join(f"case {i}u: goto {label(t)};" for i, t in enumerate(f.jtabs[ins.addr]))
             out = wrap(ins, [f"switch (R({ins.jt_index})) {{ {cases} default: "

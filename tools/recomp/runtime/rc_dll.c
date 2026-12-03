@@ -26,13 +26,14 @@ static RHost host;
 typedef struct { u32 key; RFunc fn; } Slot;
 static Slot *slots;
 static u32 slot_mask;
-static Slot slot_storage[1u << 17];   /* 131072 slots: plenty for ~40,000 functions */
+#define SLOT_BITS 18
+static Slot slot_storage[1u << SLOT_BITS];  /* 262144 slots: at most half full (MHXX: ~69,000 functions) */
 
-static u32 slot_of(u32 key) { return (key * 0x9E3779B1u) >> 15 & slot_mask; }
+static u32 slot_of(u32 key) { return (key * 0x9E3779B1u) >> (32 - SLOT_BITS) & slot_mask; }
 
 static void build_slots(void) {
     slots = slot_storage;
-    slot_mask = (1u << 17) - 1;
+    slot_mask = (1u << SLOT_BITS) - 1;
     for (u32 i = 0; i < rc_func_count; i++) {
         u32 key = rc_func_table[i].addr | rc_func_table[i].mode, h = slot_of(key);
         while (slots[h].fn) h = (h + 1) & slot_mask;
@@ -104,7 +105,7 @@ RC_EXPORT int rc_code_init(const RHost *h, RCodeInfo *info) {
         return 0;
     }
     host = *h;
-    if (rc_func_count > (1u << 16)) return 0;   /* hash table too small */
+    if (rc_func_count > (1u << (SLOT_BITS - 1))) return 0;   /* hash table too small */
     build_slots();
     info->table = rc_func_table;
     info->count = rc_func_count;
