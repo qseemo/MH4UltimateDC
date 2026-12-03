@@ -216,6 +216,8 @@ int missing_hook_points = 0;  // in the code library Install saw last
 // so the hooks that read them are left out or skip that part while this is set.
 constexpr u64 MHXX_TITLE = 0x0004000000197100ull;
 bool game_mhxx = false;
+constexpr u32 MHXX_SMAIN_RENDER = 0x2f0;             // sMhMain: mpRender (sLtRender*), by its property list
+constexpr u32 MHXX_SLTRENDER_RENDER_FLAGS = 0x6b20;  // the word sLtRender's setters write (0x00a15e40)
 std::atomic<bool> quest_map_off{false};  // ToggleQuestMap: the whole touch screen in quests too
 
 // The frontend's surface shape (Port::SetWindowSize), for `widescreen = match`.
@@ -398,9 +400,11 @@ void UpdateFrameTiming(RCtx* ctx, RFunc original) {
     ++frames;  // MHXX counts frames here (its frame hook leaves `frames` alone)
     if (options.trace_every && frames % options.trace_every == 0) {
         // MHXX has no frame hook with the MH4U globals: the trace from the limiter's own object
-        LOG_INFO(Frontend, "frame {}: delta {:.3f} fps {:.2f} rate {:.1f} cap {:.1f}", frames,
-                 ReadF32(ctx, main + SMAIN_DELTA), ReadF32(ctx, main + SMAIN_FPS),
-                 ReadF32(ctx, main + SMAIN_RATE), ReadF32(ctx, main + SMAIN_CAP));
+        const u32 render = rd32(ctx, main + MHXX_SMAIN_RENDER);
+        LOG_INFO(Frontend, "frame {}: delta {:.3f} fps {:.2f} rate {:.1f} cap {:.1f} render flags {:08X}",
+                 frames, ReadF32(ctx, main + SMAIN_DELTA), ReadF32(ctx, main + SMAIN_FPS),
+                 ReadF32(ctx, main + SMAIN_RATE), ReadF32(ctx, main + SMAIN_CAP),
+                 render ? rd32(ctx, render + MHXX_SLTRENDER_RENDER_FLAGS) : 0);
     }
 }
 
@@ -427,13 +431,20 @@ void Frame(RCtx* ctx, RFunc original) {
         // the game presents at most once per VBlank: more VBlanks allow more than 60 fps
         Core::System::GetInstance().GPU().SetRefreshRate(RefreshRate());
     }
+    const u32 clear = options.render_clear | (options.dither ? 0 : RENDER_DITHER) |
+                      (options.stereo_3d ? 0 : RENDER_STEREO) | (options.antialiasing ? 0 : RENDER_ANTIALIASING);
     if (game_mhxx) {
-        // the rest reads MH4U's globals (render flags, wide transfer, quest HUD): not ported yet
+        // the render settings word as for MH4U (same bits), found through this sMhMain's mpRender;
+        // the rest reads MH4U's globals (wide transfer, quest HUD): not ported yet
+        if (options.render_set || clear) {
+            if (const u32 r = rd32(ctx, ctx->r[0] + MHXX_SMAIN_RENDER)) {
+                const u32 flags = rd32(ctx, r + MHXX_SLTRENDER_RENDER_FLAGS);
+                wr32(ctx, r + MHXX_SLTRENDER_RENDER_FLAGS, (flags & ~clear) | options.render_set);
+            }
+        }
         original(ctx);
         return;
     }
-    const u32 clear = options.render_clear | (options.dither ? 0 : RENDER_DITHER) |
-                      (options.stereo_3d ? 0 : RENDER_STEREO) | (options.antialiasing ? 0 : RENDER_ANTIALIASING);
     if (options.render_set || clear) {
         // the game reads these bits every frame (the community's quality cheats write the same
         // word); without the dither bits it draws no dither pattern, which an upscaled picture
@@ -1601,8 +1612,6 @@ std::vector<std::string> Install(const RCodeInfo& info) {
         options.kick_button = options.target_button = 0;
         options.skip_button = options.skip_end_buttons = 0;
         options.quest_overlay.on = options.target_overlay.on = false;
-        options.dither = options.stereo_3d = options.antialiasing = true;
-        options.render_set = options.render_clear = 0;
         options.filters_off = 0;
         options.trace_panels = options.trace_filters = false;
         options.trace_layout = 0;
@@ -1750,8 +1759,8 @@ std::vector<std::string> Install(const RCodeInfo& info) {
     missing_hook_points = 0;
     panel_touch_allowed_return = PANEL_TOUCH_ALLOWED_RETURN;
     if (game_mhxx) {
-        log.push_back("Monster Hunter XX: frame rate and widescreen (3D view) hooks; the HUD and "
-                      "touch-screen hooks aren't ported to it yet");
+        log.push_back("Monster Hunter XX: frame rate, widescreen (3D view) and render settings hooks; "
+                      "the HUD and touch-screen hooks aren't ported to it yet");
     }
     const Hook* const hooks_begin = game_mhxx ? std::begin(HOOKS_MHXX) : std::begin(HOOKS);
     const Hook* const hooks_end = game_mhxx ? std::end(HOOKS_MHXX) : std::end(HOOKS);

@@ -119,5 +119,7 @@ recompile.py --functions functions.tsv --no-data-pointers \
 - `config/hooks_mhxx.txt` lists them (recompile with `--hooks config/hooks_mhxx.txt`); `hooks.cpp` uses
   `HOOKS_MHXX` when the library's title is MHXX's, and turns off what needs MH4U's addresses (render
   flags, wide render, HUD, touch panels, kick/target/skip buttons).
-- Next: the render flags (`sLtRender` is `[sMhMain+0x2f0]`, its `mDisplaySkip` at +0x8ae0 against MH4U's
-  +0x8aa8), the touch panels and the quest map for the single-screen layout, the HUD to the edges.
+- **Render settings** (dither, anti-aliasing, stereo): `sLtRender` is `[sMhMain+0x2f0]` (`mpRender`); its
+  setters (`0x00a15e40`, ...) write the word at +0x6b20 (MH Generations' quality cheat writes the same
+  offset), with MH4U's bits. In the runner it reads `009F072A`, and `008F072A` with `dither = off`.
+- Next: the touch panels and the quest map for the single-screen layout, the HUD to the edges.
