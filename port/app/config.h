@@ -41,6 +41,10 @@ struct Config {
     std::string shader;               ///< a post-processing shader, empty: none
     /// The frame-rate counter over the game: off, top-left, top-right, bottom-left, bottom-right
     std::string fps_counter = "off";
+    /// The game's HUD drawn by the port (ui/game_hud.h): off, or preview (the skin with demo values)
+    std::string game_hud = "off";
+    /// Its skin: a folder under the user folder's hud/ (skin.ini and its atlas)
+    std::string hud_skin = "world";
 
     // [Audio]
     int volume = 100;                 ///< 0-100

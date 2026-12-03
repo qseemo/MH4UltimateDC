@@ -161,6 +161,8 @@ Config Load() {
     c.custom_textures = flag("Display", "custom_textures", c.custom_textures);
     c.shader = str("Display", "shader", c.shader);
     c.fps_counter = str("Display", "fps_counter", c.fps_counter);
+    c.game_hud = str("Display", "game_hud", c.game_hud);
+    c.hud_skin = str("Display", "hud_skin", c.hud_skin);
 
     c.volume = num("Audio", "volume", c.volume, 0, 100);
     c.audio_output = str("Audio", "output", c.audio_output);
@@ -353,6 +355,11 @@ shader = {}
 # the frame-rate counter over the game: off, top-left, top-right, bottom-left or bottom-right
 # (fps_counter_key, F3, shows and hides it while you play)
 fps_counter = {}
+# the game's HUD drawn by the port, in the place of the touch screen's (in progress, Monster Hunter
+# XX): off, or preview (the skin over the game with made-up values); hud_skin: its folder under
+# this folder's hud/ (skin.ini and the picture it names)
+game_hud = {}
+hud_skin = {}
 
 [Audio]
 # 0-100
@@ -452,7 +459,7 @@ catalog_url = {}
                        c.game, OnOff(c.launcher), OnOff(c.check_updates), c.new_3ds, c.cpu_clock,
                        c.fast_forward_speed, c.renderer, OnOff(c.fullscreen), c.resolution,
                        OnOff(c.vsync), c.screens, OnOff(c.linear_filter), OnOff(c.custom_textures),
-                       c.shader, c.fps_counter, c.volume, c.audio_output, c.input_mode, c.mouse_sensitivity,
+                       c.shader, c.fps_counter, c.game_hud, c.hud_skin, c.volume, c.audio_output, c.input_mode, c.mouse_sensitivity,
                        c.mouse_vertical, OnOff(c.mouse_invert_y), OnOff(c.mouse_invert_x), c.mouse_deadzone, c.item_prev, c.item_next,
                        c.stylus_key, c.key_guides, c.key_guides_key, c.controller_auto ? "auto" : "off", keys,
                        params, c.touch_screen_key, c.fullscreen_key, c.fps_counter_key, c.pause_key,

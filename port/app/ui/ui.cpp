@@ -17,6 +17,7 @@
 #include "input_common/main.h"
 #include "speed.h"
 #include "ui/fps_counter.h"
+#include "ui/game_hud.h"
 #include "ui/hint.h"
 #include "ui/key_guides.h"
 #include "ui/keyboard.h"
@@ -634,13 +635,15 @@ void Layer::Frame() {
     // a hint over the game (the skip after a quest) while nothing else of the menu's is up
     const Hint hint = capturing ? Hint{} : CurrentHint(config);
     const bool fps_counter = FpsCounterOn(config.fps_counter);
+    // the port's own HUD over the game, under everything of the menu's
+    const bool game_hud = !capturing && GameHudOn(config);
     // the key guides while the keyboard and mouse are in use, under nothing else of the menu's
     const bool guides = !capturing && window.KeyboardMouseActive() && FpsCounterOn(config.key_guides);
     // pause and fast forward, under nothing of the menu's
     const std::string speed = capturing ? std::string() : Speed::Get().Badge(SDL_GetTicks());
     // why the touch-screen key changed nothing (ui/hint.h), for a few seconds
     const std::string notice = capturing ? std::string() : TouchScreenNotice(SDL_GetTicks());
-    const bool draw = capturing || keyboard->HasNotice() || !hint.Empty() || fps_counter || guides ||
+    const bool draw = capturing || keyboard->HasNotice() || !hint.Empty() || fps_counter || guides || game_hud ||
                       !speed.empty() || !notice.empty();
     if (!draw || !renderer_ready.load(std::memory_order_acquire)) {
         if (visible.load(std::memory_order_relaxed)) {
@@ -691,6 +694,9 @@ void Layer::Frame() {
 
     ImGui::NewFrame();
     help_focused = help_hovered = nullptr;
+    if (game_hud) {
+        DrawGameHud(config);
+    }
     if (menu_open) {
         menu->Draw();
     } else if (keyboard_up) {
