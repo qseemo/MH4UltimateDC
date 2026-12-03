@@ -123,3 +123,20 @@ recompile.py --functions functions.tsv --no-data-pointers \
   setters (`0x00a15e40`, ...) write the word at +0x6b20 (MH Generations' quality cheat writes the same
   offset), with MH4U's bits. In the runner it reads `009F072A`, and `008F072A` with `dither = off`.
 - Next: the touch panels and the quest map for the single-screen layout, the HUD to the edges.
+
+## Findings (2026-12-03): the code Ghidra left out
+
+- The game froze as the name keyboard came up: the interpreter was running code that wasn't
+  recompiled (16 million instructions a sample at `0x0010140e`, a putc into a buffer). Ghidra's
+  functions cover only ~7.5 MB of the 11.4 MB text: 28,000 gaps, 3.9 MB.
+- Three sources of entries were added (files in the work folder, not in the repo):
+  - `extra_merged.txt` (23): ARM `push {..., lr}` right after a return or a branch, inside a Ghidra
+    function (e.g. `0x00929730`, the loop the interpreter was stuck in on the player's PC).
+  - `extra_gaps.txt` (8,344): code in the gaps, decoded from each gap's start up to the first return
+    past its last forward branch, then on from there; the literals the functions read and the targets
+    of their branches (shared tails) are left out. Data decoded this way gives functions that are
+    never called (the recompile reports ~1,700 trap instructions, all in them).
+  - RVCT's Thumb switch helper `__ARM_common_switch8` (`0x002e4328`) is translated as a jump table
+    (tools/recomp/analysis.py, `is_switch8`): 36 of its 37 calls.
+- With them: 69,040 functions (the library's lookup table grew to 2^18 slots for it). In the runner
+  the game reaches the name keyboard and runs on (it froze there before).
